@@ -1,5 +1,38 @@
 #include "cxxgen1.h"
 #include "typeinf.hpp"
+#include "kernwin.hpp" // for msg()
+
+// Thread-local capture target for parser diagnostics. parse_decls() reports
+// errors/warnings through a printer_t function pointer, which is a plain C
+// callback with no user-data argument, so we route the text through this
+// thread-local buffer. idalib drives a database from a single worker thread, so
+// thread-local keeps concurrent databases from clobbering each other's buffers.
+static thread_local qstring *g_parse_capture = nullptr;
+
+// printer_t-compatible callback. Appends the formatted diagnostic to the
+// capture buffer (so it can be returned to the caller) and echoes it to the IDA
+// message log so the errors remain visible on screen, matching the default
+// behaviour you get when passing `msg` as the printer.
+static AS_PRINTF(1, 2) int idalib_capture_printer(const char *format, ...) {
+  va_list va;
+  va_start(va, format);
+  qstring line;
+  line.cat_vsprnt(format, va);
+  va_end(va);
+  if (g_parse_capture != nullptr) {
+    g_parse_capture->append(line);
+  }
+  return msg("%s", line.c_str());
+}
+
+// Parse `decls` into the local type library, capturing any diagnostics emitted
+// by the parser into `errors`. Returns the number of errors (0 == success).
+static int idalib_parse_capture(const char *decls, int flags, qstring &errors) {
+  g_parse_capture = &errors;
+  int nerr = parse_decls(nullptr, decls, idalib_capture_printer, flags);
+  g_parse_capture = nullptr;
+  return nerr;
+}
 
 static rust::String kind_from_tinfo(const tinfo_t &tif) {
   if (tif.is_struct()) {
@@ -53,11 +86,23 @@ bool idalib_declare_type(const char *decl, bool relaxed, bool replace, type_decl
   }
   if (!parse_decl(&tif, &name, nullptr, decl, pt_flags)) {
     out.code = TERR_BAD_TYPE;
+    // parse_decl ran with PT_SIL and swallowed the diagnostics. Re-run through
+    // parse_decls (which accepts a printer) purely to recover the human-readable
+    // error text; on a parse failure nothing is added to the type library.
+    qstring errbuf;
+    int hti = HTI_HIGH;
+    if (relaxed) {
+      hti |= HTI_RELAXED;
+    }
+    idalib_parse_capture(decl, hti, errbuf);
+    out.errors = errbuf.empty() ? rust::String("failed to parse declaration")
+                                : rust::String(errbuf.c_str());
     return false;
   }
 
   if (name.empty()) {
     out.code = TERR_BAD_NAME;
+    out.errors = rust::String("declaration does not define a named type");
     return false;
   }
 
@@ -71,15 +116,23 @@ bool idalib_declare_type(const char *decl, bool relaxed, bool replace, type_decl
   const char *decl_str = tif.dstr();
   out.decl = decl_str ? rust::String(decl_str) : rust::String();
   out.kind = kind_from_tinfo(tif);
+  if (code != TERR_OK) {
+    const char *es = tinfo_errstr(code);
+    out.errors = es ? rust::String(es) : rust::String("failed to store named type");
+  }
   return code == TERR_OK;
 }
 
-int idalib_declare_types(const char *decls, bool relaxed) {
+int idalib_declare_types(const char *decls, bool relaxed, type_decls_result &out) {
   int flags = HTI_HIGH;
   if (relaxed) {
     flags |= HTI_RELAXED;
   }
-  return parse_decls(nullptr, decls, nullptr, flags);
+  qstring errbuf;
+  int nerr = idalib_parse_capture(decls, flags, errbuf);
+  out.count = nerr;
+  out.errors = rust::String(errbuf.c_str());
+  return nerr;
 }
 
 bool idalib_apply_decl_type(uint64_t ea, const char *decl, bool relaxed, bool delay, bool strict) {

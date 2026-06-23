@@ -856,6 +856,13 @@ mod ffix {
         name: String,
         decl: String,
         kind: String,
+        errors: String,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct type_decls_result {
+        count: i32,
+        errors: String,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -1337,7 +1344,11 @@ mod ffix {
             replace: bool,
             out: &mut type_decl_result,
         ) -> bool;
-        unsafe fn idalib_declare_types(decls: *const c_char, relaxed: bool) -> c_int;
+        unsafe fn idalib_declare_types(
+            decls: *const c_char,
+            relaxed: bool,
+            out: &mut type_decls_result,
+        ) -> c_int;
         unsafe fn idalib_apply_decl_type(
             ea: u64,
             decl: *const c_char,
@@ -1564,7 +1575,7 @@ pub mod types {
     pub use super::ffix::{
         idalib_apply_decl_type, idalib_apply_named_type, idalib_declare_type, idalib_declare_types,
         idalib_get_local_type, idalib_guess_tinfo, local_type_info, type_decl_result,
-        type_guess_result,
+        type_decls_result, type_guess_result,
     };
 }
 

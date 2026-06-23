@@ -5,7 +5,7 @@ use autocxx::c_uint;
 use crate::ffi::types::{
     idalib_apply_decl_type, idalib_apply_named_type, idalib_declare_type, idalib_declare_types,
     idalib_get_local_type, idalib_guess_tinfo, local_type_info, type_decl_result,
-    type_guess_result,
+    type_decls_result, type_guess_result,
 };
 
 #[derive(Debug, Clone)]
@@ -22,6 +22,16 @@ pub struct DeclaredType {
     pub name: String,
     pub decl: String,
     pub kind: String,
+    /// Human-readable parser/storage diagnostics. Empty on success.
+    pub errors: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeclaredTypes {
+    /// Number of errors reported by the parser (0 means success).
+    pub count: i32,
+    /// Human-readable parser diagnostics. Empty on success.
+    pub errors: String,
 }
 
 #[derive(Debug, Clone)]
@@ -54,12 +64,18 @@ pub fn declare_type(decl: &str, relaxed: bool, replace: bool) -> DeclaredType {
         name: out.name,
         decl: out.decl,
         kind: out.kind,
+        errors: out.errors,
     }
 }
 
-pub fn declare_types(decls: &str, relaxed: bool) -> i32 {
+pub fn declare_types(decls: &str, relaxed: bool) -> DeclaredTypes {
     let c_decls = CString::new(decls).unwrap_or_else(|_| CString::new("").unwrap());
-    unsafe { idalib_declare_types(c_decls.as_ptr(), relaxed).into() }
+    let mut out = type_decls_result::default();
+    let _ = unsafe { idalib_declare_types(c_decls.as_ptr(), relaxed, &mut out) };
+    DeclaredTypes {
+        count: out.count,
+        errors: out.errors,
+    }
 }
 
 pub fn apply_decl_type(addr: u64, decl: &str, relaxed: bool, delay: bool, strict: bool) -> bool {

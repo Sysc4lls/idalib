@@ -621,7 +621,7 @@ impl IDB {
         crate::types::declare_type(decl, relaxed, replace)
     }
 
-    pub fn declare_types(&self, decls: &str, relaxed: bool) -> i32 {
+    pub fn declare_types(&self, decls: &str, relaxed: bool) -> crate::types::DeclaredTypes {
         crate::types::declare_types(decls, relaxed)
     }
 
